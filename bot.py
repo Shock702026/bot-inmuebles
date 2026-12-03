@@ -607,33 +607,66 @@ def revisar_fichas(items: list[dict], con_garage: set[str]) -> None:
 # ----------------------------------------------------------------------------
 # Avisos repetidos en distintos portales
 # ----------------------------------------------------------------------------
-DIAS_MEMORIA_REPETIDOS = 60
+DIAS_MEMORIA_REPETIDOS = 21
+M2_RE = re.compile(r"(\d{2,4}(?:[.,]\d{1,2})?)[ \t]*m(?:2|²|ts2)\b", re.I)
 
 
-def huella(item: dict) -> str | None:
-    """Misma propiedad publicada en varios portales: mismo departamento, tipo,
-    precio (en miles) y dormitorios; en Montevideo además el mismo barrio."""
+def metros(texto: str) -> list[float]:
+    """Superficies que muestra el aviso (puede haber edificada y total)."""
+    out = []
+    for x in M2_RE.findall(texto or ""):
+        v = float(x.replace(",", "."))
+        if 15 <= v <= 20000:
+            out.append(v)
+    return sorted(set(out))
+
+
+def registro(item: dict) -> str | None:
+    """Datos para reconocer la misma propiedad publicada en otro portal.
+    Se guarda en seen.json como 'dup:<datos>@<fecha>'."""
     precio, dorms = item.get("precio_usd"), item.get("dormitorios")
-    if not precio or dorms is None:
-        return None
-    partes = [item["depto"], item.get("tipo") or "", str(round(precio / 1000)), str(dorms)]
-    if item["depto"] == "montevideo":
-        partes.append(norm(item.get("zona_busqueda") or ""))
-    return "|".join(partes)
+    m2 = metros(item.get("text", ""))
+    if not precio or dorms is None or not m2:
+        return None                       # sin datos suficientes: no se compara
+    zona = norm(item.get("zona_busqueda") or "")
+    return "|".join([item["depto"], item.get("tipo") or "", str(dorms), zona,
+                     str(round(precio)), ",".join(f"{v:g}" for v in m2), item["sitio"]])
 
 
-def leer_huellas(seen: set[str]) -> dict[str, str]:
-    """En seen.json las huellas se guardan como 'fp:<huella>@<fecha>'."""
+def es_repetido(reg: str | None, registros: dict[str, str]) -> bool:
+    """Misma propiedad = otro portal, mismo departamento, tipo, dormitorios,
+    barrio y precio exacto, y alguna superficie casi igual (±3 %).
+    Ante la menor duda, NO es repetido: se prefiere mandar de más."""
+    if not reg:
+        return False
+    d, t, n, z, p, m, sitio = reg.split("|")
+    p = float(p); m = [float(x) for x in m.split(",")]
+    for otro in registros:
+        d2, t2, n2, z2, p2, m2, sitio2 = otro.split("|")
+        if sitio2 == sitio or (d2, t2, n2) != (d, t, n):
+            continue
+        if z and z2 and z != z2:
+            continue
+        if z != z2 or abs(float(p2) - p) > 1:          # mismo barrio y precio exacto
+            continue
+        if any(abs(a - b) <= 0.03 * max(a, b) for a in m for b in map(float, m2.split(","))):
+            return True
+    return False
+
+
+def leer_registros(seen: set[str]) -> dict[str, str]:
+    """Registros de avisos enviados en los últimos días. Borra los viejos y
+    las huellas del formato anterior ('fp:'), que confundían avisos distintos."""
     from datetime import date, timedelta
     limite = (date.today() - timedelta(days=DIAS_MEMORIA_REPETIDOS)).isoformat()
-    huellas = {}
-    for x in [x for x in seen if x.startswith("fp:")]:
-        h, _, fecha = x[3:].rpartition("@")
-        if fecha >= limite:
-            huellas[h] = fecha
-        else:
-            seen.discard(x)            # olvida huellas viejas
-    return huellas
+    regs = {}
+    for x in [x for x in seen if x.startswith(("dup:", "fp:"))]:
+        seen.discard(x)
+        if x.startswith("dup:"):
+            r, _, fecha = x[4:].rpartition("@")
+            if fecha >= limite:
+                regs[r] = fecha
+    return regs
 
 
 # ----------------------------------------------------------------------------
@@ -706,7 +739,7 @@ def main() -> int:
     zonas = {norm(d): z or [] for d, z in (cfg.get("zonas") or {}).items()}
     first_run = not SEEN_FILE.exists()
     seen: set[str] = set() if first_run else set(json.loads(SEEN_FILE.read_text()))
-    huellas = leer_huellas(seen)
+    registros = leer_registros(seen)
     hoy = date.today().isoformat()
 
     searches = build_searches(cfg)
@@ -807,8 +840,8 @@ def main() -> int:
         enviados = repetidos = 0
         pendientes = 0
         for it in finales:
-            h = huella(it)
-            if h and h in huellas:
+            h = registro(it)
+            if cfg.get("omitir_repetidos", True) and es_repetido(h, registros):
                 repetidos += 1
                 descartar(it)
                 continue
@@ -819,7 +852,7 @@ def main() -> int:
             enviados += 1
             descartar(it)                 # queda registrado como visto
             if h:
-                huellas[h] = hoy
+                registros[h] = hoy
         print(f"Enviados: {enviados} · repetidos omitidos: {repetidos}")
         if pendientes:
             send_telegram(f"➕ Hay {pendientes} avisos nuevos más; "
@@ -831,8 +864,7 @@ def main() -> int:
             "Puede que algún portal haya cambiado o bloqueado el acceso."
         )
 
-    seen = {x for x in seen if not x.startswith("fp:")}
-    seen.update(f"fp:{h}@{d}" for h, d in huellas.items())
+    seen.update(f"dup:{r}@{d}" for r, d in registros.items())
     SEEN_FILE.write_text(json.dumps(sorted(seen), indent=0), encoding="utf-8")
     return enviados
 

@@ -9,8 +9,8 @@ filtros:
   # se vuelven a revisar una vez (para no perder los que antes quedaban afuera).
   precio_max_anterior_usd: 200000
   dormitorios_min: 2          # mínimo de dormitorios (Montevideo y Maldonado)
-  # Si ni la tarjeta ni la ficha dicen los dormitorios, ¿avisar igual? (false = no)
-  avisar_si_no_indica_dormitorios: false
+  # Si ni la tarjeta ni la ficha dicen los dormitorios, ¿avisar igual? (true = sí)
+  avisar_si_no_indica_dormitorios: true
   # Departamentos donde la propiedad TIENE que tener garage o cochera.
   # El bot lo verifica entrando a la ficha de cada aviso nuevo.
   garage_obligatorio_en:
@@ -66,6 +66,11 @@ portales:
 # Máximo de avisos que se mandan por Telegram en cada revisión.
 # Si hay más, el resto llega en la revisión siguiente.
 max_mensajes_por_ejecucion: 50
+
+# Omitir la misma propiedad publicada en varios portales (solo cuando es
+# claramente la misma: precio exacto, mismos m² y mismo barrio).
+# false = mandar todo, aunque se repita.
+omitir_repetidos: true
 
 # ----------------------------------------------------------
 #  (Opcional) Búsquedas extra con URLs copiadas del navegador.
