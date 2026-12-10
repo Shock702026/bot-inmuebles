@@ -41,7 +41,8 @@ SITE_NAMES = {
 
 # Cómo reconocer el link de un aviso en cada portal (grupo 1 = id del aviso)
 LINK_PATTERNS = {
-    "casasymas": re.compile(r"casasymas\.com\.uy/propiedad/(\d+)"),
+    # Desde diciembre 2026 Casas y Más usa direcciones /<titulo>/<número>
+    "casasymas": re.compile(r"casasymas\.com\.uy/(?!venta/|alquiler/|proyectos)[\w\-]+/(\d{6,})(?:[/?#]|$)"),
     "mercadolibre": re.compile(r"mercadolibre\.com\.uy/.*?(MLU-?\d{6,})", re.I),
     "infocasas": re.compile(r"infocasas\.com\.uy/[\w\-]+/(\d{5,})(?:[/?#]|$)"),
     "gallito": re.compile(r"gallito\.com\.uy/[\w\-]+-inmuebles-(\d+)"),
@@ -189,7 +190,7 @@ def build_url(site: str, tipo: str, depto: str, zona: str | None, precio_max: in
     z = f"/{slug(zona)}" if zona else ""
     d = slug(depto)
     if site == "casasymas":
-        return f"https://www.casasymas.com.uy/propiedades/venta/{TIPO_SINGULAR[tipo]}/{d}{z}"
+        return f"https://www.casasymas.com.uy/venta/{tipo}/{d}{z}"
     if site == "mercadolibre":
         return (f"https://listado.mercadolibre.com.uy/inmuebles/{tipo}/venta/{d}{z}/"
                 f"_PriceRange_0USD-{precio_max}USD")
@@ -677,27 +678,41 @@ def chat_ids() -> list[str]:
     return [c.strip() for c in os.environ["TELEGRAM_CHAT_ID"].split(",") if c.strip()]
 
 
-def _send_one(token: str, chat_id: str, text: str) -> None:
-    for _ in range(3):
-        r = requests.post(
-            f"https://api.telegram.org/bot{token}/sendMessage",
-            json={"chat_id": chat_id, "text": text, "parse_mode": "HTML",
-                  "disable_web_page_preview": False},
-            timeout=30,
-        )
+def _send_one(token: str, chat_id: str, text: str) -> bool:
+    """Manda un mensaje. Reintenta si Telegram pide esperar o si la conexión
+    se corta. Devuelve True si se mandó."""
+    for intento in range(5):
+        try:
+            r = requests.post(
+                f"https://api.telegram.org/bot{token}/sendMessage",
+                json={"chat_id": chat_id, "text": text, "parse_mode": "HTML",
+                      "disable_web_page_preview": False},
+                timeout=30,
+            )
+        except requests.RequestException as e:      # conexión cortada, sin red, etc.
+            print(f"  [!] Telegram no respondió (intento {intento + 1}/5): {e}")
+            time.sleep(5 * (intento + 1))
+            continue
         if r.status_code == 429:  # demasiados mensajes: esperar y reintentar
             time.sleep(r.json().get("parameters", {}).get("retry_after", 5) + 1)
             continue
+        if r.status_code >= 500:
+            time.sleep(5 * (intento + 1))
+            continue
         if not r.ok:
             print(f"  [!] No se pudo enviar a {chat_id}: {r.status_code} {r.text[:200]}")
-        return
+        return r.ok
+    return False
 
 
-def send_telegram(text: str) -> None:
+def send_telegram(text: str) -> bool:
+    """Manda a todos los destinatarios. True si le llegó a todos."""
     token = os.environ["TELEGRAM_TOKEN"]
+    ok = True
     for cid in chat_ids():
-        _send_one(token, cid, text)
+        ok = _send_one(token, cid, text) and ok
         time.sleep(1.1)
+    return ok
 
 
 def format_item(item: dict) -> str:
@@ -748,6 +763,15 @@ def main() -> int:
         s["site"] for s in searches if not any(x.startswith(s["site"] + ":") for x in seen)}
     print(f"Revisando {len(searches)} búsquedas...")
     items = scrape(searches)
+    # Portal que cambió su sitio: leyó bastantes avisos y NINGUNO está en la
+    # memoria (cambiaron los números de aviso). Se trata como portal nuevo.
+    cambiaron = set()
+    if not first_run:
+        for sitio in {i["sitio"] for i in items}:
+            del_sitio = [i for i in items if i["sitio"] == sitio]
+            if len(del_sitio) >= 20 and not any(i["id"] in seen for i in del_sitio):
+                cambiaron.add(sitio)
+                print(f"  {SITE_NAMES[sitio]} cambió su sitio: se registran sus avisos actuales")
 
     # Si se subió el presupuesto, los avisos ya vistos que antes quedaban
     # afuera por precio se vuelven a evaluar (una sola vez cada uno).
@@ -804,7 +828,7 @@ def main() -> int:
         )
     else:
         # Portal recién agregado: registra sus avisos actuales sin mandarlos.
-        sitios_nuevos = sin_memoria & {i["sitio"] for i in items}
+        sitios_nuevos = (sin_memoria | cambiaron) & {i["sitio"] for i in items}
         for s in sorted(sitios_nuevos):
             de_s = [n for n in nuevos if n["sitio"] == s]
             seen.update(n["id"] for n in de_s)
@@ -848,7 +872,9 @@ def main() -> int:
             if enviados >= limite:
                 pendientes += 1
                 continue
-            send_telegram(format_item(it))
+            if not send_telegram(format_item(it)):
+                pendientes += 1               # no salió: se reintenta en la próxima revisión
+                continue
             enviados += 1
             descartar(it)                 # queda registrado como visto
             if h:

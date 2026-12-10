@@ -1,11 +1,7 @@
 """
 Revisión diaria: corre el bot de inmuebles y el de remates, uno después del
-otro, y manda todo junto por Telegram. Se ejecuta una sola vez por día.
-
-- Ejecución normal (a las 9, la dispara el "despertador" externo o a mano):
-  revisa siempre.
-- Ejecución de respaldo (la programa GitHub): solo revisa si ese día todavía
-  no se hizo la revisión, por si el despertador externo falló.
+otro, y manda todo junto por Telegram, una sola vez por día (desde las 9).
+Cuándo toca revisar lo decide decidir.py.
 """
 
 import os
@@ -15,19 +11,15 @@ from pathlib import Path
 from zoneinfo import ZoneInfo
 
 import bot
+import decidir
 import remates
 
-MARCA = Path(__file__).parent / "ultima_revision.txt"
-
-
-def hoy() -> str:
-    return datetime.now(ZoneInfo("America/Montevideo")).date().isoformat()
+MARCA = decidir.MARCA
+hoy = decidir.hoy
 
 
 def main() -> None:
-    es_respaldo = os.environ.get("GITHUB_EVENT_NAME") == "schedule"
-    if es_respaldo and MARCA.exists() and MARCA.read_text().strip() == hoy():
-        print("La revisión de hoy ya se hizo: el respaldo no hace nada.")
+    if not decidir.toca_revisar():
         return
 
     total = 0

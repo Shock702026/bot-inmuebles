@@ -214,20 +214,35 @@ def filtrar(remates: list[dict]) -> list[dict]:
 # ----------------------------------------------------------------------------
 # Telegram
 # ----------------------------------------------------------------------------
-def send_telegram(text: str) -> None:
+def send_telegram(text: str) -> bool:
+    """Manda a todos los destinatarios, reintentando si la conexión se corta.
+    True si le llegó a todos."""
     token = os.environ["TELEGRAM_TOKEN"]
+    ok_todos = True
     for cid in [c.strip() for c in os.environ["TELEGRAM_CHAT_ID"].split(",") if c.strip()]:
-        for _ in range(3):
-            r = requests.post(f"https://api.telegram.org/bot{token}/sendMessage",
-                              json={"chat_id": cid, "text": text, "parse_mode": "HTML",
-                                    "disable_web_page_preview": False}, timeout=30)
+        ok = False
+        for intento in range(5):
+            try:
+                r = requests.post(f"https://api.telegram.org/bot{token}/sendMessage",
+                                  json={"chat_id": cid, "text": text, "parse_mode": "HTML",
+                                        "disable_web_page_preview": False}, timeout=30)
+            except requests.RequestException as e:
+                print(f"  [!] Telegram no respondió (intento {intento + 1}/5): {e}")
+                time.sleep(5 * (intento + 1))
+                continue
             if r.status_code == 429:
                 time.sleep(r.json().get("parameters", {}).get("retry_after", 5) + 1)
                 continue
+            if r.status_code >= 500:
+                time.sleep(5 * (intento + 1))
+                continue
             if not r.ok:
                 print(f"  [!] No se pudo enviar a {cid}: {r.status_code} {r.text[:200]}")
+            ok = r.ok
             break
+        ok_todos = ok_todos and ok
         time.sleep(1.1)
+    return ok_todos
 
 
 def formatear(r: dict) -> str:
@@ -304,7 +319,8 @@ def main() -> int:
             print(f"  Repetido en otra fuente, se omite: {r['id']} {r['desc'][:60]}")
             seen.add(r["id"])
             continue
-        send_telegram(formatear(r))
+        if not send_telegram(formatear(r)):
+            continue                     # no salió: se reintenta en la próxima revisión
         seen.add(r["id"])
         enviados.append(k)
         nuevos += 1
