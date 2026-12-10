@@ -1,13 +1,12 @@
 name: Revisión diaria
 
 on:
-  # La dispara todos los días a las 9:00 un despertador externo (cron-job.org),
-  # porque los horarios programados de GitHub se atrasan horas.
   workflow_dispatch: {}
-  # Respaldo por si el despertador falla: GitHub la corre cuando puede después
-  # del mediodía; si la revisión del día ya se hizo, no hace nada.
+  # GitHub atrasa o saltea los horarios programados, así que se intenta una vez
+  # por hora: la primera que corre después de las 9 (Uruguay) hace la revisión
+  # del día y las demás terminan enseguida sin hacer nada.
   schedule:
-    - cron: "17 15 * * *"
+    - cron: "23 * * * *"
 
 permissions:
   contents: write
@@ -23,24 +22,31 @@ jobs:
     steps:
       - uses: actions/checkout@v4
 
+      - name: Ver si toca revisar
+        id: decidir
+        run: python3 decidir.py
+
       - uses: actions/setup-python@v5
+        if: steps.decidir.outputs.correr == 'true'
         with:
           python-version: "3.12"
           cache: pip
 
       - name: Instalar dependencias
+        if: steps.decidir.outputs.correr == 'true'
         run: |
           pip install -r requirements.txt
           python -m playwright install --with-deps chromium
 
       - name: Revisar inmuebles y remates
+        if: steps.decidir.outputs.correr == 'true'
         env:
           TELEGRAM_TOKEN: ${{ secrets.TELEGRAM_TOKEN }}
           TELEGRAM_CHAT_ID: ${{ secrets.TELEGRAM_CHAT_ID }}
         run: python diario.py
 
       - name: Guardar memoria
-        if: always()
+        if: always() && steps.decidir.outputs.correr == 'true'
         run: |
           git config user.name "bot-inmuebles"
           git config user.email "bot-inmuebles@users.noreply.github.com"
