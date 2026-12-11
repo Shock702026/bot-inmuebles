@@ -22,6 +22,9 @@ def main() -> None:
     if not decidir.toca_revisar():
         return
 
+    if decidir.silencioso():
+        os.environ["SILENCIOSO"] = "1"     # de noche: Telegram sin sonido
+        print("Es de noche: los mensajes salen sin sonido.")
     total = 0
     try:
         total += bot.main() or 0

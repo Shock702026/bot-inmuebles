@@ -1,9 +1,11 @@
 """
 ¿Toca hacer la revisión diaria ahora?
 
-GitHub intenta correr la revisión una vez por hora. Solo la primera que corre
-después de las 9 (hora de Uruguay) hace la revisión del día; las demás no hacen
-nada. Las ejecuciones a mano (Run workflow) revisan siempre.
+GitHub tendría que intentar la revisión una vez por hora, pero en la práctica
+la dispara más o menos una vez por día y a cualquier hora. Por eso la primera
+que corre en el día hace la revisión, sea la hora que sea; las demás no hacen
+nada. Si cae de noche (antes de las 9 o desde las 22) los mensajes llegan sin
+sonido. Las ejecuciones a mano (Run workflow) revisan siempre.
 No usa librerías externas, así se decide sin instalar nada.
 """
 
@@ -12,7 +14,8 @@ from datetime import datetime
 from pathlib import Path
 from zoneinfo import ZoneInfo
 
-HORA_DESDE = 9
+HORA_DESDE = 9      # antes de esta hora los mensajes llegan sin sonido
+HORA_HASTA = 22     # y desde esta también
 MARCA = Path(__file__).parent / "ultima_revision.txt"
 ZONA = ZoneInfo("America/Montevideo")
 
@@ -24,14 +27,16 @@ def hoy() -> str:
 def toca_revisar() -> bool:
     if os.environ.get("GITHUB_EVENT_NAME") != "schedule":
         return True
-    ahora = datetime.now(ZONA)
-    if ahora.hour < HORA_DESDE:
-        print(f"Son las {ahora:%H:%M}: la revisión del día se hace desde las {HORA_DESDE}.")
-        return False
     if MARCA.exists() and MARCA.read_text().strip() == hoy():
         print("La revisión de hoy ya se hizo.")
         return False
     return True
+
+
+def silencioso() -> bool:
+    """De noche los avisos llegan sin sonido."""
+    h = datetime.now(ZONA).hour
+    return h < HORA_DESDE or h >= HORA_HASTA
 
 
 if __name__ == "__main__":

@@ -225,6 +225,7 @@ def send_telegram(text: str) -> bool:
             try:
                 r = requests.post(f"https://api.telegram.org/bot{token}/sendMessage",
                                   json={"chat_id": cid, "text": text, "parse_mode": "HTML",
+                                        "disable_notification": os.environ.get("SILENCIOSO") == "1",
                                         "disable_web_page_preview": False}, timeout=30)
             except requests.RequestException as e:
                 print(f"  [!] Telegram no respondió (intento {intento + 1}/5): {e}")
@@ -290,12 +291,15 @@ def main() -> int:
     enviados = [k for k in mem["enviados"] if k.get("f", "") >= hace_un_mes]
 
     remates, errores = [], []
-    for nombre, url, lector in (("rematadores.com", URL, leer_remates),
-                                ("IMPO", URL_IMPO, leer_impo)):
+    # "marca": algo que la página siempre tiene si se pudo leer bien. Que no haya
+    # remates de inmuebles (o ninguno en Maldonado en IMPO) es normal, no un error.
+    for nombre, url, lector, marca in (("rematadores.com", URL, leer_remates, "<card"),
+                                       ("IMPO", URL_IMPO, leer_impo, "ctitulo")):
         try:
-            lista = lector(bajar(url))
+            pagina = bajar(url)
+            lista = lector(pagina)
             print(f"{nombre}: {len(lista)} remates leídos")
-            if not lista:
+            if marca not in pagina:
                 errores.append(nombre)
             remates += lista
         except Exception as ex:
