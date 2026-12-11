@@ -2,11 +2,12 @@ name: Revisión diaria
 
 on:
   workflow_dispatch: {}
-  # GitHub atrasa o saltea los horarios programados, así que se intenta una vez
-  # por hora: la primera que corre después de las 9 (Uruguay) hace la revisión
-  # del día y las demás terminan enseguida sin hacer nada.
+  # GitHub atrasa o saltea los horarios programados (en la práctica corre más o
+  # menos una vez por día), así que se intenta dos veces por hora: la primera
+  # que corre en el día hace la revisión y las demás terminan enseguida.
   schedule:
     - cron: "23 * * * *"
+    - cron: "53 * * * *"
 
 permissions:
   contents: write
